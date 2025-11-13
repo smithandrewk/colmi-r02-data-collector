@@ -33,7 +33,7 @@ struct PacketUtilities {
     static func calculateChecksum(_ bytes: [UInt8]) -> UInt8 {
         guard bytes.count >= checksumIndex else { return 0 }
 
-        let sum = bytes.prefix(checksumIndex).reduce(UInt(0), +)
+        let sum = bytes.prefix(checksumIndex).reduce(UInt(0)) { $0 + UInt($1) }
         return UInt8(sum % 255)
     }
 
