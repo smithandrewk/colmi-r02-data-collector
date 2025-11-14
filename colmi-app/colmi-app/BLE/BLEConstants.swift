@@ -37,15 +37,17 @@ struct BLEConstants {
     /// Set device time command
     static let setTimeCommand: UInt8 = 0x08
 
-    // TODO: Discover these command IDs through hardware testing
-    /// Enable accelerometer streaming (TBD - needs hardware testing)
-    static let enableAccelerometerCommand: UInt8? = nil
+    /// Enable raw sensor streaming (accelerometer, PPG, SpO2)
+    static let enableSensorStreamingCommand: [UInt8] = [0xA1, 0x04]
 
-    /// Disable accelerometer streaming (TBD - needs hardware testing)
-    static let disableAccelerometerCommand: UInt8? = nil
+    /// Disable raw sensor streaming
+    static let disableSensorStreamingCommand: [UInt8] = [0xA1, 0x02]
 
-    /// Accelerometer data packet marker (TBD - needs hardware testing)
-    static let accelerometerDataMarker: UInt8? = nil
+    /// Sensor data packet marker
+    static let sensorDataMarker: UInt8 = 0xA1
+
+    /// Accelerometer data subtype
+    static let accelerometerSubtype: UInt8 = 0x03
 
     // MARK: - Connection Parameters
 

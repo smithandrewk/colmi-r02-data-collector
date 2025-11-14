@@ -248,6 +248,23 @@ struct TestCommandsSection: View {
             Text("Test Commands")
                 .font(.headline)
 
+            // Streaming controls
+            HStack(spacing: 8) {
+                Button("🎯 Start Streaming") {
+                    bleManager.enableSensorStreaming()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+
+                Button("🛑 Stop Streaming") {
+                    bleManager.disableSensorStreaming()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            }
+
+            Divider()
+
             // Known commands
             HStack(spacing: 8) {
                 Button("Battery Query") {

@@ -188,6 +188,38 @@ class BLEManager: NSObject, ObservableObject {
         peripheral.writeValue(packet, for: rx, type: .withResponse)
     }
 
+    /// Enable continuous sensor streaming (accelerometer, PPG, SpO2)
+    func enableSensorStreaming() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot enable streaming: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(
+            command: BLEConstants.enableSensorStreamingCommand[0],
+            payload: Array(BLEConstants.enableSensorStreamingCommand.dropFirst())
+        )
+        log("🎯 Enabling sensor streaming: \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
+    /// Disable continuous sensor streaming
+    func disableSensorStreaming() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot disable streaming: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(
+            command: BLEConstants.disableSensorStreamingCommand[0],
+            payload: Array(BLEConstants.disableSensorStreamingCommand.dropFirst())
+        )
+        log("🛑 Disabling sensor streaming: \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
     // MARK: - Logging
 
     private func log(_ message: String) {
@@ -372,20 +404,34 @@ extension BLEManager: CBPeripheralDelegate {
             return
         }
 
-        log("📥 Received \(data.count) bytes: \(data.hexString)")
-
-        // Validate checksum
-        if PacketUtilities.validateChecksum(data) {
-            log("✅ Checksum valid")
+        // Check if it's sensor data (streaming)
+        if DataParser.isSensorDataPacket(data) {
+            if let subtype = DataParser.getSensorSubtype(data) {
+                if subtype == BLEConstants.accelerometerSubtype {
+                    // Accelerometer data!
+                    if let reading = DataParser.parseAccelerometerPacket(data) {
+                        log("📊 Accel: X=\(reading.accX), Y=\(reading.accY), Z=\(reading.accZ)")
+                        onAccelerometerData?(reading)
+                    }
+                } else {
+                    // PPG or SpO2 data - ignore for now
+                    log("📥 Sensor data (type 0x\(String(format: "%02X", subtype))): \(data.hexString)")
+                }
+            }
         } else {
-            log("❌ Checksum invalid!")
+            // Regular command response
+            log("📥 Received \(data.count) bytes: \(data.hexString)")
+
+            // Validate checksum
+            if PacketUtilities.validateChecksum(data) {
+                log("✅ Checksum valid")
+            } else {
+                log("❌ Checksum invalid!")
+            }
         }
 
         // Store for debugging
         lastReceivedData = data.hexString
-
-        // TODO: Parse data based on command type
-        // For now, just log the raw data
     }
 
     func peripheral(_ peripheral: CBPeripheral,
