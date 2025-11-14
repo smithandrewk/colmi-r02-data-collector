@@ -32,6 +32,15 @@ class BLEManager: NSObject, ObservableObject {
     /// Log messages
     @Published var logMessages: [String] = []
 
+    /// Streaming statistics
+    @Published var isStreaming: Bool = false
+    @Published var packetCount: Int = 0
+    @Published var samplesPerSecond: Double = 0
+
+    private var streamingStartTime: Date?
+    private var lastRateUpdate: Date?
+    private var packetsInLastSecond: Int = 0
+
     // MARK: - Connection States
 
     enum ConnectionState: Equatable {
@@ -201,7 +210,15 @@ class BLEManager: NSObject, ObservableObject {
             payload: Array(BLEConstants.enableSensorStreamingCommand.dropFirst())
         )
         log("🎯 Enabling sensor streaming: \(packet.hexString)")
+        log("⚠️ Note: LEDs will flash (PPG/SpO2 sensors active)")
         peripheral.writeValue(packet, for: rx, type: .withResponse)
+
+        // Reset counters
+        isStreaming = true
+        packetCount = 0
+        packetsInLastSecond = 0
+        streamingStartTime = Date()
+        lastRateUpdate = Date()
     }
 
     /// Disable continuous sensor streaming
@@ -217,7 +234,15 @@ class BLEManager: NSObject, ObservableObject {
             payload: Array(BLEConstants.disableSensorStreamingCommand.dropFirst())
         )
         log("🛑 Disabling sensor streaming: \(packet.hexString)")
+        log("📊 Total packets received: \(packetCount)")
+        if let startTime = streamingStartTime {
+            let duration = Date().timeIntervalSince(startTime)
+            log("📊 Average rate: \(String(format: "%.1f", Double(packetCount) / duration)) Hz")
+        }
         peripheral.writeValue(packet, for: rx, type: .withResponse)
+
+        isStreaming = false
+        packetCount = 0
     }
 
     // MARK: - Logging
@@ -410,12 +435,26 @@ extension BLEManager: CBPeripheralDelegate {
                 if subtype == BLEConstants.accelerometerSubtype {
                     // Accelerometer data!
                     if let reading = DataParser.parseAccelerometerPacket(data) {
-                        log("📊 Accel: X=\(reading.accX), Y=\(reading.accY), Z=\(reading.accZ)")
+                        packetCount += 1
+                        packetsInLastSecond += 1
+
+                        // Update rate every second
+                        if let lastUpdate = lastRateUpdate, Date().timeIntervalSince(lastUpdate) >= 1.0 {
+                            samplesPerSecond = Double(packetsInLastSecond)
+                            packetsInLastSecond = 0
+                            lastRateUpdate = Date()
+                        }
+
+                        // Only log every 50th packet to reduce spam
+                        if packetCount % 50 == 0 {
+                            log("📊 [\(packetCount) @ \(String(format: "%.1f", samplesPerSecond))Hz] X=\(reading.accX), Y=\(reading.accY), Z=\(reading.accZ)")
+                        }
+
                         onAccelerometerData?(reading)
                     }
                 } else {
-                    // PPG or SpO2 data - ignore for now
-                    log("📥 Sensor data (type 0x\(String(format: "%02X", subtype))): \(data.hexString)")
+                    // PPG or SpO2 data - silently ignore (don't log to reduce spam)
+                    // These cause the LED flashing
                 }
             }
         } else {
