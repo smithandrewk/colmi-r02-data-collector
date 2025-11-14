@@ -72,6 +72,28 @@ struct ConnectionStatusCard: View {
                 }
             }
 
+            // Streaming stats
+            if bleManager.isStreaming {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Image(systemName: "waveform.path.ecg")
+                            .foregroundColor(.green)
+                        Text("Streaming")
+                            .font(.subheadline)
+                            .foregroundColor(.green)
+                    }
+                    HStack(spacing: 12) {
+                        Text("\(bleManager.packetCount) samples")
+                            .font(.caption)
+                        Text("•")
+                            .font(.caption)
+                        Text("\(String(format: "%.1f", bleManager.samplesPerSecond)) Hz")
+                            .font(.caption)
+                            .foregroundColor(.blue)
+                    }
+                }
+            }
+
             if !bleManager.lastReceivedData.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Last Data:")
