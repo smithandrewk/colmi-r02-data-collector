@@ -11,13 +11,14 @@ struct MainView: View {
     @StateObject private var bleManager = BLEManager()
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 20) {
-                // Connection Status Card
-                ConnectionStatusCard(bleManager: bleManager)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Connection Status Card
+                    ConnectionStatusCard(bleManager: bleManager)
 
-                // Action Buttons
-                ActionButtons(bleManager: bleManager)
+                    // Action Buttons
+                    ActionButtons(bleManager: bleManager)
 
                 // Discovered Rings List
                 if !bleManager.discoveredRings.isEmpty {
@@ -29,13 +30,13 @@ struct MainView: View {
                     TestCommandsSection(bleManager: bleManager)
                 }
 
-                // Log Viewer
-                LogViewer(bleManager: bleManager)
-
-                Spacer()
+                    // Log Viewer
+                    LogViewer(bleManager: bleManager)
+                }
+                .padding()
             }
-            .padding()
-            .navigationTitle("Colmi R02 Debug")
+            .navigationTitle("Colmi R02")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

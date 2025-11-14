@@ -38,8 +38,6 @@ class BLEManager: NSObject, ObservableObject {
     @Published var samplesPerSecond: Double = 0
 
     private var streamingStartTime: Date?
-    private var lastRateUpdate: Date?
-    private var packetsInLastSecond: Int = 0
 
     // MARK: - Connection States
 
@@ -216,9 +214,8 @@ class BLEManager: NSObject, ObservableObject {
         // Reset counters
         isStreaming = true
         packetCount = 0
-        packetsInLastSecond = 0
+        samplesPerSecond = 0
         streamingStartTime = Date()
-        lastRateUpdate = Date()
     }
 
     /// Disable continuous sensor streaming
@@ -436,13 +433,13 @@ extension BLEManager: CBPeripheralDelegate {
                     // Accelerometer data!
                     if let reading = DataParser.parseAccelerometerPacket(data) {
                         packetCount += 1
-                        packetsInLastSecond += 1
 
-                        // Update rate every second
-                        if let lastUpdate = lastRateUpdate, Date().timeIntervalSince(lastUpdate) >= 1.0 {
-                            samplesPerSecond = Double(packetsInLastSecond)
-                            packetsInLastSecond = 0
-                            lastRateUpdate = Date()
+                        // Calculate average Hz since streaming started
+                        if let startTime = streamingStartTime {
+                            let elapsed = Date().timeIntervalSince(startTime)
+                            if elapsed > 0 {
+                                samplesPerSecond = Double(packetCount) / elapsed
+                            }
                         }
 
                         // Only log every 50th packet to reduce spam
