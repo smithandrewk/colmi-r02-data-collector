@@ -84,6 +84,24 @@ struct ConnectionStatusCard: View {
                 }
             }
 
+            if let firmware = bleManager.firmwareVersion {
+                HStack {
+                    Image(systemName: "cpu")
+                    Text("FW: \(firmware)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if let deviceInfo = bleManager.deviceInfo {
+                HStack {
+                    Image(systemName: "info.circle")
+                    Text("\(deviceInfo)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
             // Streaming stats
             if bleManager.isStreaming {
                 VStack(alignment: .leading, spacing: 4) {
@@ -339,16 +357,30 @@ struct TestCommandsSection: View {
             Divider()
 
             // Known commands
-            HStack(spacing: 8) {
-                Button("Battery Query") {
-                    bleManager.queryBattery()
-                }
-                .buttonStyle(.bordered)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button("Battery") {
+                        bleManager.queryBattery()
+                    }
+                    .buttonStyle(.bordered)
 
-                Button("Set Time") {
-                    bleManager.setTime()
+                    Button("Set Time") {
+                        bleManager.setTime()
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
+
+                HStack(spacing: 8) {
+                    Button("🔍 Firmware Version") {
+                        bleManager.queryFirmwareVersion()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("🔍 Device Info") {
+                        bleManager.queryDeviceInfo()
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
 
             Divider()

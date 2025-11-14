@@ -37,6 +37,12 @@ struct BLEConstants {
     /// Set device time command
     static let setTimeCommand: UInt8 = 0x08
 
+    /// Firmware version query command
+    static let firmwareVersionCommand: UInt8 = 0x01
+
+    /// Device info query command
+    static let deviceInfoCommand: UInt8 = 0x09
+
     /// Enable raw sensor streaming (accelerometer, PPG, SpO2)
     static let enableSensorStreamingCommand: [UInt8] = [0xA1, 0x04]
 

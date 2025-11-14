@@ -26,6 +26,12 @@ class BLEManager: NSObject, ObservableObject {
     /// RSSI (signal strength) for connected device
     @Published var rssi: Int?
 
+    /// Firmware version string
+    @Published var firmwareVersion: String?
+
+    /// Device info string
+    @Published var deviceInfo: String?
+
     /// Last received data (for debugging)
     @Published var lastReceivedData: String = ""
 
@@ -176,6 +182,32 @@ class BLEManager: NSObject, ObservableObject {
 
         let packet = PacketUtilities.buildPacket(command: BLEConstants.batteryQueryCommand)
         log("Sending battery query command: \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
+    /// Query firmware version from ring
+    func queryFirmwareVersion() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot query firmware version: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(command: BLEConstants.firmwareVersionCommand)
+        log("🔍 Querying firmware version: \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
+    /// Query device info from ring
+    func queryDeviceInfo() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot query device info: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(command: BLEConstants.deviceInfoCommand)
+        log("🔍 Querying device info: \(packet.hexString)")
         peripheral.writeValue(packet, for: rx, type: .withResponse)
     }
 
@@ -387,6 +419,38 @@ class BLEManager: NSObject, ObservableObject {
             )
             peripheral.writeValue(stopPacket, for: rx, type: .withResponse)
         }
+    }
+
+    // MARK: - Response Parsing
+
+    private func parseFirmwareVersion(_ data: Data) {
+        // Firmware version typically in bytes 1-3 or as string
+        let versionBytes = Array(data[1..<4])
+        let versionString = versionBytes.map { String(format: "%d", $0) }.joined(separator: ".")
+
+        DispatchQueue.main.async {
+            self.firmwareVersion = versionString
+        }
+
+        log("📱 Firmware Version: \(versionString)")
+        log("   Full response: \(data.hexString)")
+    }
+
+    private func parseDeviceInfo(_ data: Data) {
+        // Device info may contain model, SoC type, etc.
+        let infoBytes = Array(data[1..<15])
+
+        // Try to parse as string
+        if let infoString = String(bytes: infoBytes, encoding: .ascii)?.trimmingCharacters(in: .controlCharacters) {
+            if !infoString.isEmpty {
+                DispatchQueue.main.async {
+                    self.deviceInfo = infoString
+                }
+                log("ℹ️ Device Info: \(infoString)")
+            }
+        }
+
+        log("   Full response: \(data.hexString)")
     }
 
     // MARK: - Logging
@@ -625,6 +689,31 @@ extension BLEManager: CBPeripheralDelegate {
             // Validate checksum
             if PacketUtilities.validateChecksum(data) {
                 log("✅ Checksum valid")
+
+                // Parse specific responses
+                if data.count == 16 {
+                    let commandId = data[0]
+
+                    // Firmware version response
+                    if commandId == BLEConstants.firmwareVersionCommand {
+                        parseFirmwareVersion(data)
+                    }
+
+                    // Device info response
+                    else if commandId == BLEConstants.deviceInfoCommand {
+                        parseDeviceInfo(data)
+                    }
+
+                    // Battery response
+                    else if commandId == BLEConstants.batteryQueryCommand {
+                        if data[1] != 0 {
+                            DispatchQueue.main.async {
+                                self.batteryLevel = Int(data[1])
+                            }
+                            log("🔋 Battery: \(data[1])%")
+                        }
+                    }
+                }
             } else {
                 log("❌ Checksum invalid!")
             }
