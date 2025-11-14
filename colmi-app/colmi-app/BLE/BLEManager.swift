@@ -79,19 +79,25 @@ class BLEManager: NSObject, ObservableObject {
     // MARK: - Public Methods
 
     /// Start scanning for Colmi R02 rings
-    func startScanning() {
+    /// - Parameter scanAll: If true, scans for ALL BLE devices (debug mode)
+    func startScanning(scanAll: Bool = false) {
         guard centralManager.state == .poweredOn else {
             log("Cannot scan: Bluetooth not powered on")
             return
         }
 
-        log("Starting scan for Colmi R02 rings...")
+        if scanAll {
+            log("🔍 Starting scan for ALL BLE devices (debug mode)...")
+        } else {
+            log("Starting scan for Colmi R02 rings...")
+        }
+
         discoveredRings.removeAll()
         connectionState = .scanning
 
-        // Scan for devices advertising the ring service
+        // Scan for devices - either filtered by service or all devices
         centralManager.scanForPeripherals(
-            withServices: [BLEConstants.ringServiceUUID],
+            withServices: scanAll ? nil : [BLEConstants.ringServiceUUID],
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
         )
 

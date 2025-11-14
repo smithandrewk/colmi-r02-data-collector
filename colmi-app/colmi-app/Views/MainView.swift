@@ -110,33 +110,47 @@ struct ActionButtons: View {
     @ObservedObject var bleManager: BLEManager
 
     var body: some View {
-        HStack(spacing: 12) {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                if bleManager.connectionState == .disconnected ||
+                   bleManager.connectionState == .poweredOff {
+                    Button(action: { bleManager.startScanning() }) {
+                        Label("Scan for Ring", systemImage: "magnifyingglass")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(bleManager.connectionState == .poweredOff)
+                }
+
+                if bleManager.connectionState == .scanning {
+                    Button(action: { bleManager.stopScanning() }) {
+                        Label("Stop Scan", systemImage: "stop.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                if bleManager.connectionState == .ready ||
+                   bleManager.connectionState == .connected {
+                    Button(action: { bleManager.disconnect() }) {
+                        Label("Disconnect", systemImage: "xmark.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                }
+            }
+
+            // Debug: Scan All Devices button
             if bleManager.connectionState == .disconnected ||
                bleManager.connectionState == .poweredOff {
-                Button(action: { bleManager.startScanning() }) {
-                    Label("Scan for Ring", systemImage: "magnifyingglass")
+                Button(action: { bleManager.startScanning(scanAll: true) }) {
+                    Label("🔍 Scan ALL Devices (Debug)", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.caption)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .disabled(bleManager.connectionState == .poweredOff)
-            }
-
-            if bleManager.connectionState == .scanning {
-                Button(action: { bleManager.stopScanning() }) {
-                    Label("Stop Scan", systemImage: "stop.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-            }
-
-            if bleManager.connectionState == .ready ||
-               bleManager.connectionState == .connected {
-                Button(action: { bleManager.disconnect() }) {
-                    Label("Disconnect", systemImage: "xmark.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .tint(.red)
             }
         }
     }
