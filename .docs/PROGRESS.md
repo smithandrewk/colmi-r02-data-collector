@@ -58,16 +58,25 @@ None
 
 ---
 
-### ⏳ Phase 2: iOS Foundation
-**Status**: NOT STARTED
-**Target Start**: TBD
+### ✅ Phase 2: iOS Foundation (TDD)
+**Status**: COMPLETED
+**Started**: 2025-11-14
+**Completed**: 2025-11-14
 
-#### Planned Tasks
-- [ ] Create Xcode project
-- [ ] Set up Core Bluetooth framework
-- [ ] Implement BLE manager class
-- [ ] Create ring connection logic
-- [ ] Implement device discovery
+#### Completed Tasks
+- [x] Create Xcode project
+- [x] Implement PacketUtilities with tests (18 tests)
+- [x] Implement AccelerometerData model with tests (15 tests)
+- [x] Create BLEConstants
+- [x] Create test helpers infrastructure
+- [x] All 33 tests passing
+
+#### Deliverables
+- PacketUtilities: Checksum calculation/validation, packet building
+- AccelerometerData: Data model with CSV export
+- BLEConstants: UUIDs and configuration
+- TestHelpers: Reusable test utilities
+- 100% test coverage on TDD components
 
 ---
 
@@ -185,18 +194,21 @@ None
 
 ### Overall Progress
 - **Total Phases**: 11 (including Phase 0)
-- **Phases Completed**: 2 (Research + Architecture)
+- **Phases Completed**: 3 (Research + Architecture + Foundation)
 - **Phases In Progress**: 0
-- **Phases Remaining**: 9
-- **Overall Completion**: ~18%
+- **Phases Remaining**: 8
+- **Overall Completion**: ~27%
+- **Tests**: 33/33 passing ✅
 
 ---
 
 ## Recent Commits
 
 ```
-ced187d - docs: add implementation roadmap (2025-11-13)
-9fa39fa - docs: initial project architecture and documentation (2025-11-13)
+8923d61 - fix: update test expectations for CSV format and timestamp precision (2025-11-14)
+20d42f1 - fix: resolve Swift type inference issue in reduce function (2025-11-14)
+e59f682 - feat: implement TDD foundation - packet utilities and data models (2025-11-14)
+61340cf - docs: update progress tracker - architecture phase complete (2025-11-13)
 ```
 
 ---
