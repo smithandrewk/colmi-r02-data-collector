@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Charts
 
 struct MainView: View {
     @StateObject private var bleManager = BLEManager()
@@ -16,6 +17,11 @@ struct MainView: View {
                 VStack(spacing: 20) {
                     // Connection Status Card
                     ConnectionStatusCard(bleManager: bleManager)
+
+                    // Accelerometer Chart (when streaming)
+                    if bleManager.isStreaming && !bleManager.recentReadings.isEmpty {
+                        AccelerometerChart(bleManager: bleManager)
+                    }
 
                     // Action Buttons
                     ActionButtons(bleManager: bleManager)
@@ -403,6 +409,79 @@ struct LogViewer: View {
             .background(Color.black.opacity(0.05))
             .cornerRadius(8)
         }
+    }
+}
+
+// MARK: - Accelerometer Chart
+
+struct AccelerometerChart: View {
+    @ObservedObject var bleManager: BLEManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Accelerometer Data")
+                .font(.headline)
+
+            Chart {
+                // X axis (red)
+                ForEach(Array(bleManager.recentReadings.enumerated()), id: \.offset) { index, reading in
+                    LineMark(
+                        x: .value("Sample", index),
+                        y: .value("Acceleration", reading.accX)
+                    )
+                    .foregroundStyle(.red)
+                    .interpolationMethod(.catmullRom)
+                }
+
+                // Y axis (green)
+                ForEach(Array(bleManager.recentReadings.enumerated()), id: \.offset) { index, reading in
+                    LineMark(
+                        x: .value("Sample", index),
+                        y: .value("Acceleration", reading.accY)
+                    )
+                    .foregroundStyle(.green)
+                    .interpolationMethod(.catmullRom)
+                }
+
+                // Z axis (blue)
+                ForEach(Array(bleManager.recentReadings.enumerated()), id: \.offset) { index, reading in
+                    LineMark(
+                        x: .value("Sample", index),
+                        y: .value("Acceleration", reading.accZ)
+                    )
+                    .foregroundStyle(.blue)
+                    .interpolationMethod(.catmullRom)
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading)
+            }
+            .frame(height: 200)
+
+            // Legend
+            HStack(spacing: 16) {
+                Label("X", systemImage: "circle.fill")
+                    .foregroundColor(.red)
+                    .font(.caption)
+                Label("Y", systemImage: "circle.fill")
+                    .foregroundColor(.green)
+                    .font(.caption)
+                Label("Z", systemImage: "circle.fill")
+                    .foregroundColor(.blue)
+                    .font(.caption)
+
+                Spacer()
+
+                if let latest = bleManager.recentReadings.last {
+                    Text("X:\(latest.accX) Y:\(latest.accY) Z:\(latest.accZ)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding()
+        .background(Color.blue.opacity(0.1))
+        .cornerRadius(10)
     }
 }
 

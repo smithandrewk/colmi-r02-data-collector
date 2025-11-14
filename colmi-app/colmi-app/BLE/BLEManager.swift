@@ -37,6 +37,10 @@ class BLEManager: NSObject, ObservableObject {
     @Published var packetCount: Int = 0
     @Published var samplesPerSecond: Double = 0
 
+    /// Recent readings for visualization (keep last 60 seconds)
+    @Published var recentReadings: [AccelerometerReading] = []
+    private let maxReadings = 60
+
     private var streamingStartTime: Date?
 
     // MARK: - Connection States
@@ -258,6 +262,7 @@ class BLEManager: NSObject, ObservableObject {
 
         isStreaming = false
         packetCount = 0
+        recentReadings.removeAll()
     }
 
     // MARK: - Logging
@@ -462,6 +467,12 @@ extension BLEManager: CBPeripheralDelegate {
                                 // Update on main thread to ensure @Published triggers properly
                                 DispatchQueue.main.async {
                                     self.samplesPerSecond = calculatedHz
+
+                                    // Add to recent readings for visualization
+                                    self.recentReadings.append(reading)
+                                    if self.recentReadings.count > self.maxReadings {
+                                        self.recentReadings.removeFirst()
+                                    }
                                 }
                             }
                         } else {
