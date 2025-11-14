@@ -196,16 +196,34 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     /// Enable continuous sensor streaming (accelerometer, PPG, SpO2)
-    func enableSensorStreaming() {
+    /// - Parameter variant: Optional variant number to test different configurations (0-2)
+    func enableSensorStreaming(variant: Int = 0) {
         guard let rx = rxCharacteristic,
               let peripheral = connectedPeripheral else {
             log("Cannot enable streaming: not ready")
             return
         }
 
+        var payload: [UInt8]
+
+        switch variant {
+        case 1:
+            // Try with 0x01 in byte 2 (might enable high-frequency mode)
+            payload = [0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+            log("🎯 Trying variant 1: byte 2 = 0x01")
+        case 2:
+            // Try with 0x32 (50 decimal) in byte 2 (might set 50Hz)
+            payload = [0x04, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+            log("🎯 Trying variant 2: byte 2 = 0x32 (50 decimal)")
+        default:
+            // Original: all zeros
+            payload = Array(BLEConstants.enableSensorStreamingCommand.dropFirst())
+            log("🎯 Using default variant (all zeros)")
+        }
+
         let packet = PacketUtilities.buildPacket(
             command: BLEConstants.enableSensorStreamingCommand[0],
-            payload: Array(BLEConstants.enableSensorStreamingCommand.dropFirst())
+            payload: payload
         )
         log("🎯 Enabling sensor streaming: \(packet.hexString)")
         log("⚠️ Note: LEDs will flash (PPG/SpO2 sensors active)")
@@ -438,8 +456,16 @@ extension BLEManager: CBPeripheralDelegate {
                         if let startTime = streamingStartTime {
                             let elapsed = Date().timeIntervalSince(startTime)
                             if elapsed > 0 {
-                                samplesPerSecond = Double(packetCount) / elapsed
+                                let calculatedHz = Double(packetCount) / elapsed
+                                print("DEBUG Hz: count=\(packetCount), elapsed=\(String(format: "%.3f", elapsed))s, hz=\(String(format: "%.2f", calculatedHz))")
+
+                                // Update on main thread to ensure @Published triggers properly
+                                DispatchQueue.main.async {
+                                    self.samplesPerSecond = calculatedHz
+                                }
                             }
+                        } else {
+                            print("DEBUG Hz: streamingStartTime is nil!")
                         }
 
                         // Only log every 50th packet to reduce spam

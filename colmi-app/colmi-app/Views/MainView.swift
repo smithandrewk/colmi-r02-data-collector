@@ -272,18 +272,40 @@ struct TestCommandsSection: View {
                 .font(.headline)
 
             // Streaming controls
-            HStack(spacing: 8) {
-                Button("🎯 Start Streaming") {
-                    bleManager.enableSensorStreaming()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button("🎯 Start (Default)") {
+                        bleManager.enableSensorStreaming(variant: 0)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .font(.caption)
 
-                Button("🛑 Stop Streaming") {
-                    bleManager.disableSensorStreaming()
+                    Button("🛑 Stop") {
+                        bleManager.disableSensorStreaming()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .font(.caption)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+
+                HStack(spacing: 8) {
+                    Button("🧪 Test: 0x01") {
+                        bleManager.enableSensorStreaming(variant: 1)
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+
+                    Button("🧪 Test: 50Hz") {
+                        bleManager.enableSensorStreaming(variant: 2)
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+                }
+
+                Text("Experiment with different streaming modes")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
 
             Divider()
