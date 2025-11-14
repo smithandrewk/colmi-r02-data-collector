@@ -36,6 +36,11 @@ struct MainView: View {
                     TestCommandsSection(bleManager: bleManager)
                 }
 
+                // Sweep Results
+                if !bleManager.sweepResults.isEmpty {
+                    SweepResultsView(bleManager: bleManager)
+                }
+
                     // Log Viewer
                     LogViewer(bleManager: bleManager)
                 }
@@ -316,6 +321,23 @@ struct TestCommandsSection: View {
 
             Divider()
 
+            // Parameter Sweep
+            VStack(spacing: 8) {
+                Button(action: { bleManager.startParameterSweep() }) {
+                    Label(bleManager.isSweeping ? "🔬 Sweeping..." : "🔬 Find 50Hz Mode", systemImage: "waveform.path")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(bleManager.isSweeping || bleManager.isStreaming)
+
+                Text("Tests 12 configurations × 10s each (~2 mins total)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+
+            Divider()
+
             // Known commands
             HStack(spacing: 8) {
                 Button("Battery Query") {
@@ -409,6 +431,60 @@ struct LogViewer: View {
             .background(Color.black.opacity(0.05))
             .cornerRadius(8)
         }
+    }
+}
+
+// MARK: - Sweep Results View
+
+struct SweepResultsView: View {
+    @ObservedObject var bleManager: BLEManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Sweep Results")
+                    .font(.headline)
+
+                Spacer()
+
+                if let best = bleManager.sweepResults.max(by: { $0.averageHz < $1.averageHz }) {
+                    if best.success {
+                        Label("FOUND!", systemImage: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                            .font(.caption)
+                    }
+                }
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(bleManager.sweepResults) { result in
+                        HStack {
+                            Text(result.configName)
+                                .font(.caption)
+                                .foregroundColor(.primary)
+
+                            Spacer()
+
+                            Text(String(format: "%.2f Hz", result.averageHz))
+                                .font(.caption.monospacedDigit())
+                                .foregroundColor(result.success ? .green : .secondary)
+
+                            if result.success {
+                                Image(systemName: "star.fill")
+                                    .font(.caption2)
+                                    .foregroundColor(.yellow)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .frame(maxHeight: 200)
+        }
+        .padding()
+        .background(Color.purple.opacity(0.1))
+        .cornerRadius(10)
     }
 }
 

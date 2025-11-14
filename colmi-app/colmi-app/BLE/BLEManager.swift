@@ -41,7 +41,27 @@ class BLEManager: NSObject, ObservableObject {
     @Published var recentReadings: [AccelerometerReading] = []
     private let maxReadings = 60
 
+    /// Parameter sweep results
+    @Published var sweepResults: [SweepResult] = []
+    @Published var isSweeping: Bool = false
+
     private var streamingStartTime: Date?
+
+    // MARK: - Sweep Result
+
+    struct SweepResult: Identifiable {
+        let id = UUID()
+        let configName: String
+        let payload: [UInt8]
+        let averageHz: Double
+        let averageIntervalMs: Double
+        let packetCount: Int
+        let success: Bool
+
+        var description: String {
+            "\(configName): \(String(format: "%.2f", averageHz)) Hz (\(String(format: "%.0f", averageIntervalMs))ms) - \(packetCount) packets"
+        }
+    }
 
     // MARK: - Connection States
 
@@ -263,6 +283,110 @@ class BLEManager: NSObject, ObservableObject {
         isStreaming = false
         packetCount = 0
         recentReadings.removeAll()
+    }
+
+    /// Systematic parameter sweep to find 50Hz configuration
+    func startParameterSweep() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot start sweep: not ready")
+            return
+        }
+
+        isSweeping = true
+        sweepResults.removeAll()
+        log("🔬 Starting parameter sweep...")
+
+        // Test configurations
+        let configurations: [(name: String, payload: [UInt8])] = [
+            // Current default
+            ("Default (all zeros)", [0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+
+            // Byte 2 variations (potential mode/rate)
+            ("Byte2=0x01", [0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte2=0x0A (10)", [0x04, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte2=0x14 (20)", [0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte2=0x19 (25)", [0x04, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte2=0x32 (50)", [0x04, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte2=0x64 (100)", [0x04, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+
+            // Byte 3 variations (potential quality)
+            ("Byte3=0x01", [0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte3=0x02", [0x04, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("Byte3=0x03", [0x04, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+
+            // Command variations
+            ("CMD=A1_05", [0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("CMD=A1_06", [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            ("CMD=A1_08", [0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+        ]
+
+        // Run sweep asynchronously
+        Task {
+            for (index, config) in configurations.enumerated() {
+                await testConfiguration(name: config.name, payload: config.payload, peripheral: peripheral, rx: rx)
+
+                // Wait between tests
+                if index < configurations.count - 1 {
+                    await Task.sleep(UInt64(2 * 1_000_000_000)) // 2 seconds
+                }
+            }
+
+            await MainActor.run {
+                self.isSweeping = false
+                self.log("✅ Parameter sweep complete! Check results.")
+
+                // Log best result
+                if let best = self.sweepResults.max(by: { $0.averageHz < $1.averageHz }) {
+                    self.log("🏆 Best: \(best.description)")
+                }
+            }
+        }
+    }
+
+    private func testConfiguration(name: String, payload: [UInt8], peripheral: CBPeripheral, rx: CBCharacteristic) async {
+        await MainActor.run {
+            log("🧪 Testing: \(name)")
+
+            // Reset counters
+            packetCount = 0
+            samplesPerSecond = 0
+            streamingStartTime = Date()
+
+            // Send command
+            let packet = PacketUtilities.buildPacket(command: BLEConstants.sensorDataMarker, payload: payload)
+            log("   Command: \(packet.hexString)")
+            peripheral.writeValue(packet, for: rx, type: .withResponse)
+        }
+
+        // Collect for 10 seconds
+        await Task.sleep(UInt64(10 * 1_000_000_000))
+
+        // Calculate results
+        await MainActor.run {
+            let finalHz = samplesPerSecond
+            let intervalMs = packetCount > 1 ? (10000.0 / Double(packetCount - 1)) : 0
+            let success = finalHz > 5.0
+
+            let result = SweepResult(
+                configName: name,
+                payload: payload,
+                averageHz: finalHz,
+                averageIntervalMs: intervalMs,
+                packetCount: packetCount,
+                success: success
+            )
+
+            sweepResults.append(result)
+            log("   Result: \(String(format: "%.2f", finalHz)) Hz, \(packetCount) packets")
+
+            // Stop streaming
+            let stopPacket = PacketUtilities.buildPacket(
+                command: BLEConstants.disableSensorStreamingCommand[0],
+                payload: Array(BLEConstants.disableSensorStreamingCommand.dropFirst())
+            )
+            peripheral.writeValue(stopPacket, for: rx, type: .withResponse)
+        }
     }
 
     // MARK: - Logging
