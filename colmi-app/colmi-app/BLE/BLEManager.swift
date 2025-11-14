@@ -1,0 +1,439 @@
+//
+//  BLEManager.swift
+//  colmi-app
+//
+//  BLE Manager for Colmi R02 ring communication
+//
+
+import CoreBluetooth
+import Combine
+import Foundation
+
+/// Manages Bluetooth Low Energy communication with Colmi R02 ring
+class BLEManager: NSObject, ObservableObject {
+
+    // MARK: - Published Properties
+
+    /// Current connection state
+    @Published var connectionState: ConnectionState = .disconnected
+
+    /// Discovered peripherals (rings)
+    @Published var discoveredRings: [CBPeripheral] = []
+
+    /// Battery level (0-100%)
+    @Published var batteryLevel: Int?
+
+    /// RSSI (signal strength)
+    @Published var rssi: Int?
+
+    /// Last received data (for debugging)
+    @Published var lastReceivedData: String = ""
+
+    /// Log messages
+    @Published var logMessages: [String] = []
+
+    // MARK: - Connection States
+
+    enum ConnectionState: Equatable {
+        case poweredOff
+        case disconnected
+        case scanning
+        case connecting
+        case connected
+        case discovering
+        case ready
+        case error(String)
+
+        var description: String {
+            switch self {
+            case .poweredOff: return "Bluetooth Off"
+            case .disconnected: return "Disconnected"
+            case .scanning: return "Scanning..."
+            case .connecting: return "Connecting..."
+            case .connected: return "Connected"
+            case .discovering: return "Discovering Services..."
+            case .ready: return "Ready"
+            case .error(let msg): return "Error: \(msg)"
+            }
+        }
+    }
+
+    // MARK: - Private Properties
+
+    private var centralManager: CBCentralManager!
+    private var connectedPeripheral: CBPeripheral?
+    private var rxCharacteristic: CBCharacteristic?
+    private var txCharacteristic: CBCharacteristic?
+
+    // Callbacks for data
+    var onAccelerometerData: ((AccelerometerReading) -> Void)?
+
+    // MARK: - Initialization
+
+    override init() {
+        super.init()
+        centralManager = CBCentralManager(delegate: self, queue: nil)
+        log("BLEManager initialized")
+    }
+
+    // MARK: - Public Methods
+
+    /// Start scanning for Colmi R02 rings
+    func startScanning() {
+        guard centralManager.state == .poweredOn else {
+            log("Cannot scan: Bluetooth not powered on")
+            return
+        }
+
+        log("Starting scan for Colmi R02 rings...")
+        discoveredRings.removeAll()
+        connectionState = .scanning
+
+        // Scan for devices advertising the ring service
+        centralManager.scanForPeripherals(
+            withServices: [BLEConstants.ringServiceUUID],
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+        )
+
+        // Stop scanning after timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + BLEConstants.scanTimeout) { [weak self] in
+            if self?.connectionState == .scanning {
+                self?.stopScanning()
+            }
+        }
+    }
+
+    /// Stop scanning for devices
+    func stopScanning() {
+        guard connectionState == .scanning else { return }
+        centralManager.stopScan()
+        connectionState = .disconnected
+        log("Scan stopped. Found \(discoveredRings.count) ring(s)")
+    }
+
+    /// Connect to a specific peripheral
+    func connect(to peripheral: CBPeripheral) {
+        log("Attempting to connect to \(peripheral.name ?? "Unknown")")
+        connectionState = .connecting
+        connectedPeripheral = peripheral
+        peripheral.delegate = self
+        centralManager.connect(peripheral, options: nil)
+    }
+
+    /// Disconnect from current peripheral
+    func disconnect() {
+        guard let peripheral = connectedPeripheral else { return }
+        log("Disconnecting from \(peripheral.name ?? "Unknown")")
+        centralManager.cancelPeripheralConnection(peripheral)
+    }
+
+    // MARK: - Command Methods
+
+    /// Query battery level from ring
+    func queryBattery() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot query battery: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(command: BLEConstants.batteryQueryCommand)
+        log("Sending battery query command: \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
+    /// Set ring time to current time
+    func setTime() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot set time: not ready")
+            return
+        }
+
+        let calendar = Calendar.current
+        let now = Date()
+        let components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
+
+        var payload = [UInt8]()
+        let year = UInt16(components.year ?? 2025)
+        payload.append(UInt8(year & 0xFF))
+        payload.append(UInt8(year >> 8))
+        payload.append(UInt8(components.month ?? 1))
+        payload.append(UInt8(components.day ?? 1))
+        payload.append(UInt8(components.hour ?? 0))
+        payload.append(UInt8(components.minute ?? 0))
+        payload.append(UInt8(components.second ?? 0))
+
+        let packet = PacketUtilities.buildPacket(command: BLEConstants.setTimeCommand, payload: payload)
+        log("Sending set time command: \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
+    /// Send a test command with specific ID (for discovery)
+    func sendTestCommand(_ commandId: UInt8) {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot send test command: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(command: commandId)
+        log("Sending test command 0x\(String(format: "%02X", commandId)): \(packet.hexString)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+    }
+
+    // MARK: - Logging
+
+    private func log(_ message: String) {
+        let timestamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        let logMessage = "[\(timestamp)] \(message)"
+        print(logMessage)
+
+        DispatchQueue.main.async {
+            self.logMessages.append(logMessage)
+            // Keep only last 100 messages
+            if self.logMessages.count > 100 {
+                self.logMessages.removeFirst()
+            }
+        }
+    }
+}
+
+// MARK: - CBCentralManagerDelegate
+
+extension BLEManager: CBCentralManagerDelegate {
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        log("Bluetooth state: \(central.state.description)")
+
+        switch central.state {
+        case .poweredOn:
+            connectionState = .disconnected
+        case .poweredOff:
+            connectionState = .poweredOff
+        case .unsupported:
+            connectionState = .error("Bluetooth not supported")
+        case .unauthorized:
+            connectionState = .error("Bluetooth not authorized")
+        case .resetting:
+            connectionState = .error("Bluetooth resetting")
+        case .unknown:
+            connectionState = .error("Bluetooth state unknown")
+        @unknown default:
+            connectionState = .error("Unknown Bluetooth state")
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager,
+                       didDiscover peripheral: CBPeripheral,
+                       advertisementData: [String: Any],
+                       rssi RSSI: NSNumber) {
+
+        log("Discovered: \(peripheral.name ?? "Unknown") (RSSI: \(RSSI))")
+
+        // Add to discovered list if not already present
+        if !discoveredRings.contains(where: { $0.identifier == peripheral.identifier }) {
+            discoveredRings.append(peripheral)
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        log("Connected to \(peripheral.name ?? "Unknown")")
+        connectionState = .connected
+
+        // Stop scanning if still active
+        if central.isScanning {
+            central.stopScan()
+        }
+
+        // Discover services
+        connectionState = .discovering
+        peripheral.discoverServices([BLEConstants.ringServiceUUID])
+    }
+
+    func centralManager(_ central: CBCentralManager,
+                       didDisconnectPeripheral peripheral: CBPeripheral,
+                       error: Error?) {
+
+        if let error = error {
+            log("Disconnected with error: \(error.localizedDescription)")
+            connectionState = .error(error.localizedDescription)
+        } else {
+            log("Disconnected from \(peripheral.name ?? "Unknown")")
+            connectionState = .disconnected
+        }
+
+        // Clear references
+        connectedPeripheral = nil
+        rxCharacteristic = nil
+        txCharacteristic = nil
+    }
+
+    func centralManager(_ central: CBCentralManager,
+                       didFailToConnect peripheral: CBPeripheral,
+                       error: Error?) {
+
+        log("Failed to connect: \(error?.localizedDescription ?? "Unknown error")")
+        connectionState = .error(error?.localizedDescription ?? "Connection failed")
+        connectedPeripheral = nil
+    }
+}
+
+// MARK: - CBPeripheralDelegate
+
+extension BLEManager: CBPeripheralDelegate {
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        if let error = error {
+            log("Service discovery error: \(error.localizedDescription)")
+            connectionState = .error(error.localizedDescription)
+            return
+        }
+
+        guard let services = peripheral.services else {
+            log("No services found")
+            return
+        }
+
+        log("Discovered \(services.count) service(s)")
+
+        for service in services {
+            log("Service: \(service.uuid)")
+            if service.uuid == BLEConstants.ringServiceUUID {
+                log("Found ring service! Discovering characteristics...")
+                peripheral.discoverCharacteristics(
+                    [BLEConstants.rxCharacteristicUUID, BLEConstants.txCharacteristicUUID],
+                    for: service
+                )
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                   didDiscoverCharacteristicsFor service: CBService,
+                   error: Error?) {
+
+        if let error = error {
+            log("Characteristic discovery error: \(error.localizedDescription)")
+            connectionState = .error(error.localizedDescription)
+            return
+        }
+
+        guard let characteristics = service.characteristics else {
+            log("No characteristics found")
+            return
+        }
+
+        log("Discovered \(characteristics.count) characteristic(s)")
+
+        for characteristic in characteristics {
+            log("Characteristic: \(characteristic.uuid) - Properties: \(characteristic.properties.description)")
+
+            if characteristic.uuid == BLEConstants.rxCharacteristicUUID {
+                log("Found RX characteristic (write to ring)")
+                rxCharacteristic = characteristic
+            }
+
+            if characteristic.uuid == BLEConstants.txCharacteristicUUID {
+                log("Found TX characteristic (receive from ring)")
+                txCharacteristic = characteristic
+                // Subscribe to notifications
+                peripheral.setNotifyValue(true, for: characteristic)
+            }
+        }
+
+        // Check if we have both characteristics
+        if rxCharacteristic != nil && txCharacteristic != nil {
+            log("✅ Ready to communicate!")
+            connectionState = .ready
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                   didUpdateValueFor characteristic: CBCharacteristic,
+                   error: Error?) {
+
+        if let error = error {
+            log("Read error: \(error.localizedDescription)")
+            return
+        }
+
+        guard let data = characteristic.value else {
+            log("No data received")
+            return
+        }
+
+        log("📥 Received \(data.count) bytes: \(data.hexString)")
+
+        // Validate checksum
+        if PacketUtilities.validateChecksum(data) {
+            log("✅ Checksum valid")
+        } else {
+            log("❌ Checksum invalid!")
+        }
+
+        // Store for debugging
+        lastReceivedData = data.hexString
+
+        // TODO: Parse data based on command type
+        // For now, just log the raw data
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                   didWriteValueFor characteristic: CBCharacteristic,
+                   error: Error?) {
+
+        if let error = error {
+            log("Write error: \(error.localizedDescription)")
+        } else {
+            log("✅ Command sent successfully")
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                   didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                   error: Error?) {
+
+        if let error = error {
+            log("Notification state error: \(error.localizedDescription)")
+        } else if characteristic.isNotifying {
+            log("✅ Subscribed to notifications on \(characteristic.uuid)")
+        } else {
+            log("Unsubscribed from notifications on \(characteristic.uuid)")
+        }
+    }
+}
+
+// MARK: - Helper Extensions
+
+extension CBManagerState {
+    var description: String {
+        switch self {
+        case .unknown: return "Unknown"
+        case .resetting: return "Resetting"
+        case .unsupported: return "Unsupported"
+        case .unauthorized: return "Unauthorized"
+        case .poweredOff: return "Powered Off"
+        case .poweredOn: return "Powered On"
+        @unknown default: return "Unknown State"
+        }
+    }
+}
+
+extension CBCharacteristicProperties {
+    var description: String {
+        var props: [String] = []
+        if contains(.read) { props.append("Read") }
+        if contains(.write) { props.append("Write") }
+        if contains(.writeWithoutResponse) { props.append("WriteNoResp") }
+        if contains(.notify) { props.append("Notify") }
+        if contains(.indicate) { props.append("Indicate") }
+        return props.joined(separator: ", ")
+    }
+}
+
+extension Data {
+    var hexString: String {
+        map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+}
