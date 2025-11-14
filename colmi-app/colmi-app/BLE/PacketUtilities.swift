@@ -29,12 +29,13 @@ struct PacketUtilities {
 
     /// Calculates checksum for the first 15 bytes of a packet
     /// - Parameter bytes: Array of bytes (should be at least 15 bytes)
-    /// - Returns: Checksum value (sum of first 15 bytes % 255)
+    /// - Returns: Checksum value (low byte of sum of first 15 bytes)
     static func calculateChecksum(_ bytes: [UInt8]) -> UInt8 {
         guard bytes.count >= checksumIndex else { return 0 }
 
         let sum = bytes.prefix(checksumIndex).reduce(UInt(0)) { $0 + UInt($1) }
-        return UInt8(sum % 255)
+        // Checksum is low byte of sum (equivalent to sum % 256)
+        return UInt8(sum & 0xFF)
     }
 
     /// Validates that a packet has the correct checksum

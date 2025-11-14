@@ -35,9 +35,9 @@ class TestHelpers {
         bytes[5] = UInt8(truncatingIfNeeded: accZ & 0xFF)
         bytes[6] = UInt8(truncatingIfNeeded: (accZ >> 8) & 0xFF)
 
-        // Calculate and set checksum
+        // Calculate and set checksum (low byte of sum)
         let sum = bytes.prefix(15).reduce(UInt(0)) { $0 + UInt($1) }
-        bytes[15] = UInt8(sum % 255)
+        bytes[15] = UInt8(sum & 0xFF)
 
         return Data(bytes)
     }
