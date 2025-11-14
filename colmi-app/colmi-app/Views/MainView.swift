@@ -417,42 +417,43 @@ struct LogViewer: View {
 struct AccelerometerChart: View {
     @ObservedObject var bleManager: BLEManager
 
+    // Helper struct for chart data
+    struct ChartDataPoint: Identifiable {
+        let id = UUID()
+        let index: Int
+        let value: Int16
+        let axis: String
+    }
+
+    var chartData: [ChartDataPoint] {
+        var points: [ChartDataPoint] = []
+        for (index, reading) in bleManager.recentReadings.enumerated() {
+            points.append(ChartDataPoint(index: index, value: reading.accX, axis: "X"))
+            points.append(ChartDataPoint(index: index, value: reading.accY, axis: "Y"))
+            points.append(ChartDataPoint(index: index, value: reading.accZ, axis: "Z"))
+        }
+        return points
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Accelerometer Data")
                 .font(.headline)
 
-            Chart {
-                // X axis (red)
-                ForEach(Array(bleManager.recentReadings.enumerated()), id: \.offset) { index, reading in
-                    LineMark(
-                        x: .value("Sample", index),
-                        y: .value("Acceleration", reading.accX)
-                    )
-                    .foregroundStyle(.red)
-                    .interpolationMethod(.catmullRom)
-                }
-
-                // Y axis (green)
-                ForEach(Array(bleManager.recentReadings.enumerated()), id: \.offset) { index, reading in
-                    LineMark(
-                        x: .value("Sample", index),
-                        y: .value("Acceleration", reading.accY)
-                    )
-                    .foregroundStyle(.green)
-                    .interpolationMethod(.catmullRom)
-                }
-
-                // Z axis (blue)
-                ForEach(Array(bleManager.recentReadings.enumerated()), id: \.offset) { index, reading in
-                    LineMark(
-                        x: .value("Sample", index),
-                        y: .value("Acceleration", reading.accZ)
-                    )
-                    .foregroundStyle(.blue)
-                    .interpolationMethod(.catmullRom)
-                }
+            Chart(chartData) { point in
+                LineMark(
+                    x: .value("Sample", point.index),
+                    y: .value("Acceleration", point.value),
+                    series: .value("Axis", point.axis)
+                )
+                .foregroundStyle(by: .value("Axis", point.axis))
+                .interpolationMethod(.catmullRom)
             }
+            .chartForegroundStyleScale([
+                "X": .red,
+                "Y": .green,
+                "Z": .blue
+            ])
             .chartYAxis {
                 AxisMarks(position: .leading)
             }

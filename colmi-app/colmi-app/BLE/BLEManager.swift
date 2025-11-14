@@ -457,6 +457,9 @@ extension BLEManager: CBPeripheralDelegate {
                     if let reading = DataParser.parseAccelerometerPacket(data) {
                         packetCount += 1
 
+                        // Debug: print each reading
+                        print("DEBUG Reading #\(packetCount): X=\(reading.accX), Y=\(reading.accY), Z=\(reading.accZ)")
+
                         // Calculate average Hz since streaming started
                         if let startTime = streamingStartTime {
                             let elapsed = Date().timeIntervalSince(startTime)
