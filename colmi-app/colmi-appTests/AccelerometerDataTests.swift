@@ -166,7 +166,7 @@ final class AccelerometerDataTests: XCTestCase {
         XCTAssertEqual(reading.quality, .good)
     }
 
-    // MARK: - CSV Formatting Tests (if implemented)
+    // MARK: - CSV Formatting Tests
 
     func testAccelerometerReading_CSVFormat() {
         // Given: A reading
@@ -181,20 +181,28 @@ final class AccelerometerDataTests: XCTestCase {
         XCTAssertTrue(csvLine.contains("-1859"), "Should contain accZ")
         XCTAssertTrue(csvLine.contains("good"), "Should contain quality")
 
-        // Should be comma-separated
-        let components = csvLine.components(separatedBy: ",")
-        XCTAssertEqual(components.count, 5, "CSV should have 5 fields")
+        // Verify format matches header
+        let headerFields = AccelerometerReading.csvHeader.components(separatedBy: ",")
+        let dataFields = csvLine.components(separatedBy: ",")
+        XCTAssertEqual(dataFields.count, headerFields.count, "CSV should have same field count as header")
+
+        // Should have at least timestamp, unixMs, accX, accY, accZ, quality
+        XCTAssertGreaterThanOrEqual(dataFields.count, 6, "CSV should have at least 6 core fields")
     }
 
     // MARK: - Equality Tests
 
-    func testAccelerometerReading_Equality() {
-        // Given: Two identical readings created at different times
+    func testAccelerometerReading_SameValues() {
+        // Given: Two readings with identical accelerometer values
         let reading1 = AccelerometerReading(accX: 100, accY: 200, accZ: 300)
+
+        // Add tiny delay to ensure different timestamps
+        Thread.sleep(forTimeInterval: 0.001)
+
         let reading2 = AccelerometerReading(accX: 100, accY: 200, accZ: 300)
 
-        // Then: Should not be equal (different timestamps)
-        XCTAssertNotEqual(reading1.timestamp, reading2.timestamp)
+        // Then: Timestamps should be different (created at different times)
+        XCTAssertNotEqual(reading1.unixMs, reading2.unixMs, "Unix milliseconds should differ")
 
         // But should have same accelerometer values
         XCTAssertEqual(reading1.accX, reading2.accX)
