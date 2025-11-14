@@ -163,38 +163,76 @@ struct DiscoveredRingsList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Found Rings (\(bleManager.discoveredRings.count))")
+            Text("Found Devices (\(bleManager.discoveredRings.count))")
                 .font(.headline)
 
-            ForEach(bleManager.discoveredRings, id: \.identifier) { peripheral in
-                Button(action: {
-                    bleManager.connect(to: peripheral)
-                }) {
-                    HStack {
-                        Image(systemName: "circle.fill")
-                            .foregroundColor(.blue)
-                            .font(.caption)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(bleManager.discoveredRings, id: \.peripheral.identifier) { item in
+                        Button(action: {
+                            bleManager.connect(to: item.peripheral)
+                        }) {
+                            HStack {
+                                // Signal strength indicator
+                                signalIcon(for: item.rssi)
 
-                        VStack(alignment: .leading) {
-                            Text(peripheral.name ?? "Unknown Ring")
-                                .font(.subheadline)
-                            Text(peripheral.identifier.uuidString)
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.peripheral.name ?? "Unknown Device")
+                                        .font(.subheadline)
+                                        .foregroundColor(.primary)
+                                    HStack(spacing: 4) {
+                                        Text("\(item.rssi) dBm")
+                                            .font(.caption2)
+                                            .foregroundColor(signalColor(for: item.rssi))
+                                        Text("•")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                        Text(item.peripheral.identifier.uuidString.prefix(8) + "...")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+
+                                Spacer()
+
+                                Image(systemName: "chevron.right")
+                                    .foregroundColor(.secondary)
+                                    .font(.caption)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 12)
+                            .background(Color.blue.opacity(0.1))
+                            .cornerRadius(8)
                         }
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .foregroundColor(.secondary)
+                        .buttonStyle(.plain)
                     }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-                    .background(Color.blue.opacity(0.1))
-                    .cornerRadius(8)
                 }
-                .buttonStyle(.plain)
             }
+            .frame(maxHeight: 300)
+        }
+    }
+
+    private func signalIcon(for rssi: Int) -> some View {
+        let icon: String
+        if rssi > -50 {
+            icon = "antenna.radiowaves.left.and.right"
+        } else if rssi > -70 {
+            icon = "wifi.circle"
+        } else {
+            icon = "wifi.slash"
+        }
+        return Image(systemName: icon)
+            .foregroundColor(signalColor(for: rssi))
+            .font(.caption)
+    }
+
+    private func signalColor(for rssi: Int) -> Color {
+        if rssi > -50 {
+            return .green  // Strong signal (close)
+        } else if rssi > -70 {
+            return .orange // Medium signal
+        } else {
+            return .red    // Weak signal (far)
         }
     }
 }

@@ -17,13 +17,13 @@ class BLEManager: NSObject, ObservableObject {
     /// Current connection state
     @Published var connectionState: ConnectionState = .disconnected
 
-    /// Discovered peripherals (rings)
-    @Published var discoveredRings: [CBPeripheral] = []
+    /// Discovered peripherals (rings) with RSSI
+    @Published var discoveredRings: [(peripheral: CBPeripheral, rssi: Int)] = []
 
     /// Battery level (0-100%)
     @Published var batteryLevel: Int?
 
-    /// RSSI (signal strength)
+    /// RSSI (signal strength) for connected device
     @Published var rssi: Int?
 
     /// Last received data (for debugging)
@@ -235,11 +235,14 @@ extension BLEManager: CBCentralManagerDelegate {
                        advertisementData: [String: Any],
                        rssi RSSI: NSNumber) {
 
-        log("Discovered: \(peripheral.name ?? "Unknown") (RSSI: \(RSSI))")
+        let rssiValue = RSSI.intValue
+        log("Discovered: \(peripheral.name ?? "Unknown") (RSSI: \(rssiValue) dBm)")
 
         // Add to discovered list if not already present
-        if !discoveredRings.contains(where: { $0.identifier == peripheral.identifier }) {
-            discoveredRings.append(peripheral)
+        if !discoveredRings.contains(where: { $0.peripheral.identifier == peripheral.identifier }) {
+            discoveredRings.append((peripheral: peripheral, rssi: rssiValue))
+            // Sort by RSSI (strongest signal first)
+            discoveredRings.sort { $0.rssi > $1.rssi }
         }
     }
 
