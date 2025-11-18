@@ -102,6 +102,16 @@ class BLEManager: NSObject, ObservableObject {
     private var rxCharacteristic: CBCharacteristic?
     private var txCharacteristic: CBCharacteristic?
 
+    // Auto-reconnection
+    private var shouldAutoReconnect = false
+    private var lastConnectedPeripheral: CBPeripheral?
+    private var reconnectionAttempts = 0
+    private let maxReconnectionAttempts = 5
+    private var reconnectionTimer: Timer?
+
+    // Scan mode
+    private var isScanningAll = false
+
     // Callbacks for data
     var onAccelerometerData: ((AccelerometerReading) -> Void)?
 
@@ -123,18 +133,21 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
 
+        isScanningAll = scanAll
+
         if scanAll {
             log("🔍 Starting scan for ALL BLE devices (debug mode)...")
         } else {
-            log("Starting scan for Colmi R02 rings...")
+            log("🔍 Starting scan for Colmi R02 rings (name: R02_*)...")
         }
 
         discoveredRings.removeAll()
         connectionState = .scanning
 
-        // Scan for devices - either filtered by service or all devices
+        // Scan for all devices (filter by name in didDiscover callback)
+        // R02 rings don't advertise the service UUID, so we can't filter by service
         centralManager.scanForPeripherals(
-            withServices: scanAll ? nil : [BLEConstants.ringServiceUUID],
+            withServices: nil,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
         )
 
@@ -155,10 +168,13 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     /// Connect to a specific peripheral
-    func connect(to peripheral: CBPeripheral) {
+    func connect(to peripheral: CBPeripheral, enableAutoReconnect: Bool = true) {
         log("Attempting to connect to \(peripheral.name ?? "Unknown")")
         connectionState = .connecting
         connectedPeripheral = peripheral
+        lastConnectedPeripheral = peripheral
+        shouldAutoReconnect = enableAutoReconnect
+        reconnectionAttempts = 0
         peripheral.delegate = self
         centralManager.connect(peripheral, options: nil)
     }
@@ -167,7 +183,71 @@ class BLEManager: NSObject, ObservableObject {
     func disconnect() {
         guard let peripheral = connectedPeripheral else { return }
         log("Disconnecting from \(peripheral.name ?? "Unknown")")
+
+        // Disable auto-reconnect when user manually disconnects
+        shouldAutoReconnect = false
+        reconnectionTimer?.invalidate()
+        reconnectionTimer = nil
+
         centralManager.cancelPeripheralConnection(peripheral)
+    }
+
+    // MARK: - Auto-Reconnection
+
+    /// Enable auto-reconnection feature
+    func enableAutoReconnect() {
+        shouldAutoReconnect = true
+        log("🔄 Auto-reconnection enabled")
+    }
+
+    /// Disable auto-reconnection feature
+    func disableAutoReconnect() {
+        shouldAutoReconnect = false
+        reconnectionTimer?.invalidate()
+        reconnectionTimer = nil
+        log("🔄 Auto-reconnection disabled")
+    }
+
+    /// Attempt to reconnect to last known peripheral
+    private func attemptReconnection() {
+        guard shouldAutoReconnect,
+              let peripheral = lastConnectedPeripheral,
+              reconnectionAttempts < maxReconnectionAttempts else {
+            if reconnectionAttempts >= maxReconnectionAttempts {
+                log("❌ Max reconnection attempts reached (\(maxReconnectionAttempts))")
+                shouldAutoReconnect = false
+            }
+            return
+        }
+
+        reconnectionAttempts += 1
+        let delay = min(Double(reconnectionAttempts) * 2.0, 10.0) // Exponential backoff, max 10s
+
+        log("🔄 Reconnection attempt \(reconnectionAttempts)/\(maxReconnectionAttempts) in \(Int(delay))s...")
+
+        reconnectionTimer?.invalidate()
+        reconnectionTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.log("🔄 Attempting to reconnect to \(peripheral.name ?? "Unknown")...")
+            self.centralManager.connect(peripheral, options: nil)
+        }
+    }
+
+    /// Reset reconnection state (call on successful connection)
+    private func resetReconnectionState() {
+        reconnectionAttempts = 0
+        reconnectionTimer?.invalidate()
+        reconnectionTimer = nil
+    }
+
+    /// Computed property for connection status
+    var isConnected: Bool {
+        return connectionState == .ready || connectionState == .connected
+    }
+
+    /// Computed property for connected device
+    var connectedDevice: CBPeripheral? {
+        return isConnected ? connectedPeripheral : nil
     }
 
     // MARK: - Command Methods
@@ -283,6 +363,28 @@ class BLEManager: NSObject, ObservableObject {
         )
         log("🎯 Enabling sensor streaming: \(packet.hexString)")
         log("⚠️ Note: LEDs will flash (PPG/SpO2 sensors active)")
+        peripheral.writeValue(packet, for: rx, type: .withResponse)
+
+        // Reset counters
+        isStreaming = true
+        packetCount = 0
+        samplesPerSecond = 0
+        streamingStartTime = Date()
+    }
+
+    /// Enable ONLY accelerometer streaming (no PPG/SpO2 LEDs!)
+    func enableAccelerometerOnly() {
+        guard let rx = rxCharacteristic,
+              let peripheral = connectedPeripheral else {
+            log("Cannot enable streaming: not ready")
+            return
+        }
+
+        let packet = PacketUtilities.buildPacket(
+            command: BLEConstants.enableAccelerometerOnlyCommand[0],
+            payload: Array(BLEConstants.enableAccelerometerOnlyCommand.dropFirst())
+        )
+        log("🎯 Enabling ACCELEROMETER ONLY (no LEDs): \(packet.hexString)")
         peripheral.writeValue(packet, for: rx, type: .withResponse)
 
         // Reset counters
@@ -425,15 +527,24 @@ class BLEManager: NSObject, ObservableObject {
 
     private func parseFirmwareVersion(_ data: Data) {
         // Firmware version typically in bytes 1-3 or as string
+        log("📱 Firmware Version Response:")
+        log("   Full packet: \(data.hexString)")
+
         let versionBytes = Array(data[1..<4])
         let versionString = versionBytes.map { String(format: "%d", $0) }.joined(separator: ".")
+
+        log("   Parsed as bytes 1-3: \(versionString)")
+
+        // Also try parsing as ASCII string from bytes 1-14
+        if let asciiVersion = String(bytes: data[1..<15], encoding: .ascii)?.trimmingCharacters(in: .controlCharacters) {
+            if !asciiVersion.isEmpty {
+                log("   Parsed as ASCII: \(asciiVersion)")
+            }
+        }
 
         DispatchQueue.main.async {
             self.firmwareVersion = versionString
         }
-
-        log("📱 Firmware Version: \(versionString)")
-        log("   Full response: \(data.hexString)")
     }
 
     private func parseDeviceInfo(_ data: Data) {
@@ -501,7 +612,18 @@ extension BLEManager: CBCentralManagerDelegate {
                        rssi RSSI: NSNumber) {
 
         let rssiValue = RSSI.intValue
-        log("Discovered: \(peripheral.name ?? "Unknown") (RSSI: \(rssiValue) dBm)")
+        let deviceName = peripheral.name ?? ""
+
+        // Filter by device name (only show R02 rings unless scanning all)
+        // R02 rings have names like "R02_XXXX"
+        let isR02Ring = deviceName.hasPrefix("R02")
+
+        if !isScanningAll && !isR02Ring {
+            // Skip non-R02 devices in filtered mode
+            return
+        }
+
+        log("Discovered: \(deviceName.isEmpty ? "Unknown" : deviceName) (RSSI: \(rssiValue) dBm)")
 
         // Add to discovered list if not already present
         if !discoveredRings.contains(where: { $0.peripheral.identifier == peripheral.identifier }) {
@@ -512,8 +634,11 @@ extension BLEManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        log("Connected to \(peripheral.name ?? "Unknown")")
+        log("✅ Connected to \(peripheral.name ?? "Unknown")")
         connectionState = .connected
+
+        // Reset reconnection state on successful connection
+        resetReconnectionState()
 
         // Stop scanning if still active
         if central.isScanning {
@@ -530,10 +655,10 @@ extension BLEManager: CBCentralManagerDelegate {
                        error: Error?) {
 
         if let error = error {
-            log("Disconnected with error: \(error.localizedDescription)")
+            log("⚠️ Disconnected with error: \(error.localizedDescription)")
             connectionState = .error(error.localizedDescription)
         } else {
-            log("Disconnected from \(peripheral.name ?? "Unknown")")
+            log("🔌 Disconnected from \(peripheral.name ?? "Unknown")")
             connectionState = .disconnected
         }
 
@@ -541,15 +666,27 @@ extension BLEManager: CBCentralManagerDelegate {
         connectedPeripheral = nil
         rxCharacteristic = nil
         txCharacteristic = nil
+
+        // Attempt auto-reconnection if enabled
+        if shouldAutoReconnect && error != nil {
+            log("🔄 Connection lost unexpectedly, attempting auto-reconnect...")
+            attemptReconnection()
+        }
     }
 
     func centralManager(_ central: CBCentralManager,
                        didFailToConnect peripheral: CBPeripheral,
                        error: Error?) {
 
-        log("Failed to connect: \(error?.localizedDescription ?? "Unknown error")")
+        log("❌ Failed to connect: \(error?.localizedDescription ?? "Unknown error")")
         connectionState = .error(error?.localizedDescription ?? "Connection failed")
         connectedPeripheral = nil
+
+        // Attempt auto-reconnection if enabled
+        if shouldAutoReconnect {
+            log("🔄 Connection failed, will retry...")
+            attemptReconnection()
+        }
     }
 }
 
@@ -620,6 +757,12 @@ extension BLEManager: CBPeripheralDelegate {
         if rxCharacteristic != nil && txCharacteristic != nil {
             log("✅ Ready to communicate!")
             connectionState = .ready
+
+            // Auto-query battery and firmware on connection
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.queryBattery()
+                self?.queryFirmwareVersion()
+            }
         }
     }
 

@@ -10,6 +10,8 @@ import Charts
 
 struct MainView: View {
     @StateObject private var bleManager = BLEManager()
+    @StateObject private var dataManager = DataCollectionManager()
+    @State private var showingHistory = false
 
     var body: some View {
         NavigationStack {
@@ -17,6 +19,9 @@ struct MainView: View {
                 VStack(spacing: 20) {
                     // Connection Status Card
                     ConnectionStatusCard(bleManager: bleManager)
+
+                    // Recording Controls
+                    RecordingControlsView(bleManager: bleManager, dataManager: dataManager)
 
                     // Accelerometer Chart (when streaming)
                     if bleManager.isStreaming && !bleManager.recentReadings.isEmpty {
@@ -31,23 +36,33 @@ struct MainView: View {
                     DiscoveredRingsList(bleManager: bleManager)
                 }
 
-                // Test Commands (when ready)
-                if bleManager.connectionState == .ready {
-                    TestCommandsSection(bleManager: bleManager)
-                }
-
-                // Sweep Results
-                if !bleManager.sweepResults.isEmpty {
-                    SweepResultsView(bleManager: bleManager)
-                }
-
-                    // Log Viewer
-                    LogViewer(bleManager: bleManager)
+                    // Log Viewer (can be hidden in production)
+                    if bleManager.logMessages.count > 0 {
+                        LogViewer(bleManager: bleManager)
+                    }
                 }
                 .padding()
             }
             .navigationTitle("Colmi R02")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(action: {
+                        showingHistory = true
+                    }) {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingHistory) {
+                SessionHistoryView(dataManager: dataManager)
+            }
+            .onReceive(bleManager.$recentReadings) { readings in
+                // Forward readings to data manager if recording
+                if dataManager.isRecording, let lastReading = readings.last {
+                    dataManager.addReading(lastReading)
+                }
+            }
         }
     }
 }
@@ -104,34 +119,12 @@ struct ConnectionStatusCard: View {
 
             // Streaming stats
             if bleManager.isStreaming {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Image(systemName: "waveform.path.ecg")
-                            .foregroundColor(.green)
-                        Text("Streaming")
-                            .font(.subheadline)
-                            .foregroundColor(.green)
-                    }
-                    HStack(spacing: 12) {
-                        Text("\(bleManager.packetCount) samples")
-                            .font(.caption)
-                        Text("•")
-                            .font(.caption)
-                        Text("\(String(format: "%.1f", bleManager.samplesPerSecond)) Hz")
-                            .font(.caption)
-                            .foregroundColor(.blue)
-                    }
-                }
-            }
-
-            if !bleManager.lastReceivedData.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Last Data:")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text(bleManager.lastReceivedData)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.blue)
+                HStack {
+                    Image(systemName: "waveform.path.ecg")
+                        .foregroundColor(.green)
+                    Text("Streaming Active")
+                        .font(.subheadline)
+                        .foregroundColor(.green)
                 }
             }
         }
@@ -183,7 +176,8 @@ struct ActionButtons: View {
                 }
 
                 if bleManager.connectionState == .ready ||
-                   bleManager.connectionState == .connected {
+                   bleManager.connectionState == .connected ||
+                   bleManager.connectionState == .discovering {
                     Button(action: { bleManager.disconnect() }) {
                         Label("Disconnect", systemImage: "xmark.circle")
                             .frame(maxWidth: .infinity)
@@ -191,18 +185,6 @@ struct ActionButtons: View {
                     .buttonStyle(.bordered)
                     .tint(.red)
                 }
-            }
-
-            // Debug: Scan All Devices button
-            if bleManager.connectionState == .disconnected ||
-               bleManager.connectionState == .poweredOff {
-                Button(action: { bleManager.startScanning(scanAll: true) }) {
-                    Label("🔍 Scan ALL Devices (Debug)", systemImage: "antenna.radiowaves.left.and.right")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(bleManager.connectionState == .poweredOff)
             }
         }
     }
@@ -303,8 +285,8 @@ struct TestCommandsSection: View {
             // Streaming controls
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    Button("🎯 Start (Default)") {
-                        bleManager.enableSensorStreaming(variant: 0)
+                    Button("🎯 Accel Only (No LEDs)") {
+                        bleManager.enableAccelerometerOnly()
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
@@ -319,20 +301,20 @@ struct TestCommandsSection: View {
                 }
 
                 HStack(spacing: 8) {
+                    Button("💡 All Sensors (LEDs On)") {
+                        bleManager.enableSensorStreaming(variant: 0)
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+
                     Button("🧪 Test: 0x01") {
                         bleManager.enableSensorStreaming(variant: 1)
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
-
-                    Button("🧪 Test: 50Hz") {
-                        bleManager.enableSensorStreaming(variant: 2)
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.caption)
                 }
 
-                Text("Experiment with different streaming modes")
+                Text("Accelerometer-only mode disables PPG/SpO2 LEDs")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }

@@ -1,0 +1,33 @@
+#!/bin/bash
+
+# Script to add new Swift files to Xcode project
+# Run this from Xcode: File > Add Files to "colmi-app"...
+
+echo "📝 New files created for data collection system:"
+echo ""
+echo "Models:"
+echo "  - colmi-app/Models/RecordingSession.swift"
+echo ""
+echo "Services:"
+echo "  - colmi-app/Services/DataCollectionManager.swift"
+echo ""
+echo "Views:"
+echo "  - colmi-app/Views/SessionHistoryView.swift"
+echo "  - colmi-app/Views/RecordingControlsView.swift"
+echo ""
+echo "Modified:"
+echo "  - colmi-app/Views/MainView.swift (updated)"
+echo "  - colmi-app/BLE/BLEManager.swift (added auto-reconnection)"
+echo ""
+echo "⚠️  ACTION REQUIRED:"
+echo "1. Open colmi-app.xcodeproj in Xcode"
+echo "2. Right-click on 'colmi-app' folder in Project Navigator"
+echo "3. Select 'Add Files to \"colmi-app\"...'"
+echo "4. Add these new files:"
+echo "   • Models/RecordingSession.swift"
+echo "   • Services/DataCollectionManager.swift"
+echo "   • Views/SessionHistoryView.swift"
+echo "   • Views/RecordingControlsView.swift"
+echo "5. Build and run!"
+echo ""
+echo "Or alternatively, just rebuild - Xcode should auto-detect the files."

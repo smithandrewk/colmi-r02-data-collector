@@ -9,6 +9,11 @@ import Foundation
 
 struct DataParser {
 
+    // MARK: - Timing
+
+    /// Track time between packets to verify actual rate
+    private static var lastPacketTime: Date?
+
     // MARK: - Accelerometer Parsing
 
     /// Parse accelerometer data packet from ring
@@ -23,6 +28,18 @@ struct DataParser {
               data[1] == BLEConstants.accelerometerSubtype else {
             return nil
         }
+
+        // TIMING: Check actual packet arrival rate
+        let now = Date()
+        if let last = lastPacketTime {
+            let interval = now.timeIntervalSince(last)
+            print("⏱️ Time since last packet: \(String(format: "%.0f", interval * 1000))ms")
+        }
+        lastPacketTime = now
+
+        // DEBUG: Print raw packet bytes
+        let hexString = data.map { String(format: "%02X", $0) }.joined(separator: " ")
+        print("DEBUG Raw packet: \(hexString)")
 
         // Parse 12-bit packed values
         // accY is in bytes 2-3
@@ -46,13 +63,14 @@ struct DataParser {
     ///   - lowByte: Lower byte (only lower 4 bits used)
     /// - Returns: Signed 16-bit integer
     private static func parse12BitSigned(highByte: UInt8, lowByte: UInt8) -> Int16 {
-        // Combine bytes to get 12-bit value
+        // Combine bytes to get 12-bit unsigned value
         let value = (Int16(highByte) << 4) | (Int16(lowByte) & 0xF)
 
-        // Check if negative (bit 11 set, i.e., highByte & 0x08)
-        if (highByte & 0x08) != 0 {
-            // Sign extend: subtract 2^11 (2048) to get proper negative value
-            return value - 2048
+        // Check if negative (bit 11 set - MSB of 12-bit value)
+        // Bit 11 is at position 0x800 in the combined value
+        if value & 0x800 != 0 {
+            // Sign extend from 12-bit to 16-bit: subtract 2^12 (4096)
+            return value - 4096
         }
 
         return value

@@ -44,7 +44,10 @@ struct BLEConstants {
     static let deviceInfoCommand: UInt8 = 0x09
 
     /// Enable raw sensor streaming (accelerometer, PPG, SpO2)
-    static let enableSensorStreamingCommand: [UInt8] = [0xA1, 0x04]
+    static let enableSensorStreamingCommand: [UInt8] = [0xA1, 0x04, 0x04]
+
+    /// Enable ONLY accelerometer streaming (no LED flashing)
+    static let enableAccelerometerOnlyCommand: [UInt8] = [0xA1, 0x04, 0x03]
 
     /// Disable raw sensor streaming
     static let disableSensorStreamingCommand: [UInt8] = [0xA1, 0x02]
