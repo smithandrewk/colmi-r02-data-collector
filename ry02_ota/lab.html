@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RY02 Ring Lab</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --mute:#78716c; --card:#fff; --line:#e7e5e4; --ok:#15803d; --bad:#b91c1c; --acc:#1d4ed8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0c0a09; --fg:#f5f5f4; --mute:#a8a29e; --card:#1c1917; --line:#292524; --ok:#4ade80; --bad:#f87171; --acc:#60a5fa; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 -apple-system, system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  p.sub { color: var(--mute); margin: 0 0 18px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  button, select { font: inherit; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--acc); color: #fff; border-color: var(--acc); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0 0; }
+  dt { color: var(--mute); } dd { margin: 0; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+  .big { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .stat .lbl { color: var(--mute); font-size: 12px; }
+  progress { width: 100%; height: 14px; }
+  #log { font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 300px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  input[type=text] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); width: 120px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RY02 Ring Lab</h1>
+  <p class="sub">Colmi R02, RY02 variant (RTL8762). Connect, read the firmware version, flash a test image, measure the raw accelerometer rate. Chrome on a Mac. Close the QRing app first.</p>
+
+  <section>
+    <h2>1. Ring</h2>
+    <div class="row">
+      <button class="primary" id="btnConnect">Connect</button>
+      <button id="btnConnectAll">Connect (show all devices)</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+      <button id="btnInfo" disabled>Re-read version</button>
+    </div>
+    <dl id="info"><dt>Status</dt><dd>not connected</dd></dl>
+  </section>
+
+  <section>
+    <h2>2. Flash</h2>
+    <div class="row">
+      <select id="img"></select>
+      <input type="file" id="file" accept=".bin">
+    </div>
+    <dl id="imgInfo"></dl>
+    <div class="row">
+      <label>Type <b>FLASH</b> to arm: <input type="text" id="arm"></label>
+      <button class="primary" id="btnFlash" disabled>Flash</button>
+    </div>
+    <progress id="prog" value="0" max="1"></progress>
+    <p class="sub" style="margin:6px 0 0">After "done", the ring reboots (up to ~30 s). Reconnect and check that Firmware reads the new version before trusting any rate.</p>
+  </section>
+
+  <section>
+    <h2>3. Raw accelerometer rate</h2>
+    <div class="row">
+      <button class="primary" id="btnStart" disabled>Start raw (A1 04 04)</button>
+      <button id="btnStop" disabled>Stop</button>
+      <button id="btnCsv" disabled>Download CSV</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="lbl">A1 03 packets / s (last 5 s)</div><div class="big" id="sPk">–</div></div>
+      <div class="stat"><div class="lbl">distinct samples / s (last 5 s)</div><div class="big" id="sDist">–</div></div>
+      <div class="stat"><div class="lbl">all notifies / s</div><div class="big" id="sAll">–</div></div>
+      <div class="stat"><div class="lbl">|a| (g), latest</div><div class="big" id="sMag">–</div></div>
+    </div>
+    <dl id="rawInfo"></dl>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+const UART_SVC = '6e40fff0-b5a3-f393-e0a9-e50e24dcca9e';
+const UART_TX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const UART_RX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const DFU_SVC  = 'de5bf728-d711-4e47-af26-65e3012a5dc7';
+const DFU_RX   = 'de5bf729-d711-4e47-af26-65e3012a5dc7';
+const DFU_TX   = 'de5bf72a-d711-4e47-af26-65e3012a5dc7';
+const DIS_SVC  = 0x180a;
+const IMAGES = [
+  ['RY02_3.00.90_250117.bin', 'stock code, repackaged: proves OTA activates (also recovery)'],
+  ['RY02_3.00.91_250117.bin', 'raw tick 200 ms, expect 5 Hz'],
+  ['RY02_3.00.92_250117.bin', 'raw tick 40 ms, expect 25 Hz'],
+  ['RY02_3.00.93_250117.bin', 'raw tick 16 ms, expect 62.5 Hz'],
+  ['RY02_3.00.94_250117.bin', 'raw tick 8 ms, expect 125 Hz'],
+];
+const RSP = ['OK','DATA_SIZE','DATA_CONTENT','CMD_STATUS','CMD_FORMAT','INNER','LOW_BATTERY'];
+
+const $ = id => document.getElementById(id);
+const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+function log(msg, cls) {
+  const t = new Date().toISOString().slice(11, 23);
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = `${t}  ${msg}`;
+  $('log').appendChild(line); $('log').scrollTop = 1e9;
+  console.log(msg);
+}
+function crc16(b) { let c = 0xffff; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = (c & 1) ? (c >>> 1) ^ 0xa001 : c >>> 1; } return c & 0xffff; }
+function sum16(b) { let s = 0; for (const x of b) s += x; return s & 0xffff; }
+function sum32(b, from) { let s = 0; for (let i = from; i < b.length; i++) s = (s + b[i]) >>> 0; return s >>> 0; }
+async function sha256(b) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', b))); }
+function cstr(b, off, n) { let s = ''; for (let i = off; i < off + n && b[i]; i++) s += String.fromCharCode(b[i]); return s; }
+function packet(bytes) { const p = new Uint8Array(16); p.set(bytes); let s = 0; for (let i = 0; i < 15; i++) s += p[i]; p[15] = s & 0xff; return p; }
+function frame(cmd, payload) {
+  payload = payload || new Uint8Array(0);
+  const f = new Uint8Array(6 + payload.length);
+  const c = payload.length ? crc16(payload) : 0xffff;
+  f[0] = 0xbc; f[1] = cmd; f[2] = payload.length & 0xff; f[3] = payload.length >> 8; f[4] = c & 0xff; f[5] = c >> 8;
+  f.set(payload, 6); return f;
+}
+
+let dev, gatt, uartTx, dfuTx, dfu = null, fw = null;
+
+async function connect(all) {
+  const opts = { optionalServices: [UART_SVC, DFU_SVC, DIS_SVC, 'battery_service'] };
+  if (all) opts.acceptAllDevices = true;
+  else opts.filters = [{ namePrefix: 'R02' }, { namePrefix: 'RY02' }, { namePrefix: 'COLMI' }, { namePrefix: 'Colmi' }, { namePrefix: 'TR-R02' }, { services: [UART_SVC] }];
+  dev = await navigator.bluetooth.requestDevice(opts);
+  dev.addEventListener('gattserverdisconnected', onDisconnect);
+  await attach();
+}
+async function attach() {
+  log(`connecting to ${dev.name || dev.id}`);
+  gatt = await dev.gatt.connect();
+  const uart = await gatt.getPrimaryService(UART_SVC);
+  uartTx = await uart.getCharacteristic(UART_TX);
+  const rx = await uart.getCharacteristic(UART_RX);
+  await rx.startNotifications();
+  rx.addEventListener('characteristicvaluechanged', e => onUart(new Uint8Array(e.target.value.buffer)));
+  try {
+    const s = await gatt.getPrimaryService(DFU_SVC);
+    dfuTx = await s.getCharacteristic(DFU_TX);
+    const r = await s.getCharacteristic(DFU_RX);
+    await r.startNotifications();
+    r.addEventListener('characteristicvaluechanged', e => onDfu(new Uint8Array(e.target.value.buffer)));
+    log('DFU service found');
+  } catch (e) { dfuTx = null; log('no DFU service: ' + e.message, 'bad'); }
+  ['btnDisconnect', 'btnInfo', 'btnStart', 'btnStop'].forEach(id => $(id).disabled = false);
+  updateFlashBtn();
+  await readInfo();
+}
+function onDisconnect() {
+  log('disconnected', dfu && dfu.state === 'done' ? 'ok' : undefined);
+  ['btnDisconnect', 'btnInfo', 'btnStart', 'btnStop'].forEach(id => $(id).disabled = true);
+  uartTx = dfuTx = null; updateFlashBtn();
+  setInfo([['Status', 'disconnected (press Connect to reattach)']]);
+}
+function setInfo(rows, el) {
+  el = el || $('info'); el.innerHTML = '';
+  for (const [k, v, cls] of rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; if (cls) dd.className = cls; el.append(dt, dd); }
+}
+async function readInfo() {
+  const rows = [['Status', 'connected'], ['Name', dev.name || '?']];
+  try {
+    const dis = await gatt.getPrimaryService(DIS_SVC);
+    for (const [uuid, label] of [[0x2a26, 'Firmware'], [0x2a28, 'Software'], [0x2a27, 'Hardware'], [0x2a24, 'Model'], [0x2a29, 'Maker']]) {
+      try { const v = await (await dis.getCharacteristic(uuid)).readValue(); const s = new TextDecoder().decode(v).replace(/\0+$/, ''); rows.push([label, s, label === 'Firmware' && /3\.00\.9\d/.test(s) ? 'ok' : undefined]); log(`${label}: ${s}`); } catch (e) {}
+    }
+  } catch (e) { rows.push(['Device Info', 'not available: ' + e.message]); }
+  try { const b = await (await (await gatt.getPrimaryService('battery_service')).getCharacteristic('battery_level')).readValue(); rows.push(['Battery', b.getUint8(0) + ' %']); } catch (e) {}
+  rows.push(['DFU', dfuTx ? 'available' : 'missing']);
+  setInfo(rows);
+  if (uartTx) await sendUart([0x03]); // battery via vendor command
+}
+async function sendUart(bytes) { const p = packet(bytes); log('uart > ' + hex(p)); await uartTx.writeValueWithResponse(p).catch(() => uartTx.writeValueWithoutResponse(p)); }
+
+// ---------- raw stream ----------
+let raw = { t0: 0, pk: [], dist: [], all: [], last: null, rows: [], timer: null };
+function onUart(v) {
+  const now = performance.now();
+  raw.all.push(now);
+  if (v[0] === 0x03 && v.length >= 2 && !raw.t0) { log('battery (vendor): ' + v[1] + ' %'); return; }
+  if (v[0] === 0xa1 && v[1] === 0x03) {
+    const s12 = (h, l) => { let x = (h << 4) | (l & 0x0f); return x & 0x800 ? x - 4096 : x; };
+    const y = s12(v[2], v[3]), z = s12(v[4], v[5]), x = s12(v[6], v[7]);
+    raw.pk.push(now);
+    const key = `${x},${y},${z}`;
+    const distinct = key !== raw.last; raw.last = key;
+    if (distinct) raw.dist.push(now);
+    const g = k => k / 2048 * 4;
+    $('sMag').textContent = Math.hypot(g(x), g(y), g(z)).toFixed(3);
+    raw.rows.push([(now - raw.t0).toFixed(1), x, y, z, distinct ? 1 : 0, hex(v)]);
+  } else if (raw.t0 && raw.rows.length < 5) {
+    log('uart < ' + hex(v));
+  }
+}
+function rate(arr, now) { const w = 5000; while (arr.length && arr[0] < now - w) arr.shift(); const span = Math.min(w, now - raw.t0); return span > 500 ? arr.length / (span / 1000) : 0; }
+function tick() {
+  const now = performance.now();
+  $('sPk').textContent = rate(raw.pk, now).toFixed(1);
+  $('sDist').textContent = rate(raw.dist, now).toFixed(1);
+  $('sAll').textContent = rate(raw.all, now).toFixed(1);
+  const n = raw.rows.length, secs = (now - raw.t0) / 1000;
+  setInfo([['Samples', `${n} in ${secs.toFixed(1)} s = ${(n / secs).toFixed(2)} /s overall`], ['Distinct', `${raw.rows.filter(r => r[4]).length}`]], $('rawInfo'));
+}
+async function startRaw() {
+  raw = { t0: performance.now(), pk: [], dist: [], all: [], last: null, rows: [], timer: null };
+  await sendUart([0xa1, 0x04, 0x04]);
+  raw.timer = setInterval(tick, 500);
+  $('btnCsv').disabled = false;
+}
+async function stopRaw() {
+  if (raw.timer) clearInterval(raw.timer);
+  if (uartTx) { await sendUart([0xa1, 0x02]); await sendUart([0xa1, 0x05]); }
+  tick();
+  const n = raw.rows.length, secs = (performance.now() - raw.t0) / 1000;
+  log(`raw stopped: ${n} A1 03 packets in ${secs.toFixed(1)} s (${(n / secs).toFixed(2)}/s), ${raw.rows.filter(r => r[4]).length} distinct`, 'ok');
+}
+function downloadCsv() {
+  const head = 't_ms,x,y,z,distinct,packet\n';
+  const fwv = ($('info').textContent.match(/3\.00\.\d\d/) || ['unknown'])[0];
+  const blob = new Blob([head + raw.rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ry02_${fwv}_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`; a.click();
+}
+
+// ---------- firmware ----------
+async function loadImage(buf, name) {
+  const b = new Uint8Array(buf);
+  const flags = b[0x52] | (b[0x53] << 8);
+  const shaField = hex(b.slice(0x1c4, 0x1e4));
+  const shaPayload = await sha256(b.slice(0x450));
+  const bodyOk = sum32(b, 0x50) === new DataView(b.buffer).getUint32(0x0c, true);
+  fw = { b, name };
+  const rows = [
+    ['File', name], ['Size', b.length + ' bytes'], ['SHA-256', await sha256(b)],
+    ['Wrapper fw', cstr(b, 0x10, 32)], ['Wrapper hw', cstr(b, 0x30, 32)],
+    ['Realtek flags', '0x' + flags.toString(16).padStart(4, '0') + (flags === 0x0901 ? '  ready' : '  NOT READY: the ring will not boot it'), flags === 0x0901 ? 'ok' : 'bad'],
+    ['Payload SHA', shaField === shaPayload ? 'matches payload' : 'STALE: the ring will not boot it', shaField === shaPayload ? 'ok' : 'bad'],
+    ['Body sum', bodyOk ? 'ok' : 'WRONG', bodyOk ? 'ok' : 'bad'],
+    ['CRC16 / sum16', '0x' + crc16(b).toString(16).padStart(4, '0') + ' / 0x' + sum16(b).toString(16).padStart(4, '0')],
+  ];
+  setInfo(rows, $('imgInfo'));
+  fw.valid = flags === 0x0901 && shaField === shaPayload && bodyOk && b[0] === 0xe5 && b[3] === 0x81;
+  updateFlashBtn();
+}
+function updateFlashBtn() { $('btnFlash').disabled = !(fw && fw.valid && dfuTx && $('arm').value.trim().toUpperCase() === 'FLASH' && !(dfu && dfu.state === 'busy')); }
+
+async function writeSliced(f) {
+  for (let i = 0; i < f.length; i += 200) {
+    const s = f.slice(i, i + 200);
+    if (dfuTx.properties.write) await dfuTx.writeValueWithResponse(s); else await dfuTx.writeValueWithoutResponse(s);
+  }
+}
+async function flash() {
+  const b = fw.b;
+  const total = Math.ceil(b.length / 1024);
+  dfu = { state: 'busy', step: 1, next: 0, total, t0: performance.now() };
+  updateFlashBtn();
+  $('prog').max = total; $('prog').value = 0;
+  log(`flash ${fw.name}: ${b.length} bytes, ${total} chunks`);
+  dfu.timeout = setTimeout(() => fail('no reply from ring for 10 s'), 10000);
+  await writeSliced(frame(0x01));
+}
+function fail(msg) { if (!dfu || dfu.state !== 'busy') return; clearTimeout(dfu.timeout); dfu.state = 'failed'; log('FLASH FAILED: ' + msg, 'bad'); updateFlashBtn(); }
+async function sendChunk() {
+  const b = fw.b, i = dfu.next, part = b.slice(i * 1024, (i + 1) * 1024);
+  const p = new Uint8Array(2 + part.length); p[0] = (i + 1) & 0xff; p[1] = (i + 1) >> 8; p.set(part, 2);
+  dfu.next++; $('prog').value = dfu.next;
+  await writeSliced(frame(0x03, p));
+}
+async function onDfu(v) {
+  log('dfu < ' + hex(v.slice(0, 16)));
+  if (!dfu || dfu.state !== 'busy') return;
+  if (v[0] !== 0xbc || v.length < 6) return fail('bad reply ' + hex(v));
+  const cmd = v[1], status = v.length > 6 ? v[6] : 0;
+  if (status !== 0) return fail(`ring answered ${RSP[status] || status} to command ${cmd}`);
+  clearTimeout(dfu.timeout); dfu.timeout = setTimeout(() => fail('no reply from ring for 10 s'), 10000);
+  try {
+    if (cmd === 0x01 && dfu.step === 1) {
+      const b = fw.b, init = new Uint8Array(9), dv = new DataView(init.buffer);
+      init[0] = 0x01; dv.setUint32(1, b.length, true); dv.setUint16(5, crc16(b), true); dv.setUint16(7, sum16(b), true);
+      dfu.step = 2; log('init ' + hex(init)); await writeSliced(frame(0x02, init));
+    } else if (cmd === 0x02 && dfu.step === 2) {
+      dfu.step = 3; await sendChunk();
+    } else if (cmd === 0x03 && dfu.step === 3) {
+      if (dfu.next < dfu.total) await sendChunk();
+      else { dfu.step = 4; log('all chunks sent, asking the ring to check the image'); await writeSliced(frame(0x04)); }
+    } else if (cmd === 0x04 && dfu.step === 4) {
+      dfu.step = 5; log('ring accepted the image check, releasing', 'ok'); await writeSliced(frame(0x05));
+      clearTimeout(dfu.timeout); dfu.state = 'done';
+      log(`done in ${((performance.now() - dfu.t0) / 1000).toFixed(1)} s. The ring reboots now; wait ~30 s, then Connect and check Firmware.`, 'ok');
+    }
+  } catch (e) { fail(e.message); }
+}
+
+// ---------- wiring ----------
+for (const [f, label] of IMAGES) { const o = document.createElement('option'); o.value = f; o.textContent = `${f}  (${label})`; $('img').appendChild(o); }
+async function pickBuiltin() { const f = $('img').value; try { const r = await fetch('images/' + f); if (!r.ok) throw new Error(r.status); await loadImage(await r.arrayBuffer(), f); } catch (e) { log('could not load ' + f + ': ' + e.message, 'bad'); } }
+$('img').onchange = pickBuiltin;
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) await loadImage(await f.arrayBuffer(), f.name); };
+$('arm').oninput = updateFlashBtn;
+const guard = fn => async () => { try { await fn(); } catch (e) { log(e.message, 'bad'); } };
+$('btnConnect').onclick = guard(() => connect(false));
+$('btnConnectAll').onclick = guard(() => connect(true));
+$('btnDisconnect').onclick = () => dev && dev.gatt.disconnect();
+$('btnInfo').onclick = guard(readInfo);
+$('btnStart').onclick = guard(startRaw);
+$('btnStop').onclick = guard(stopRaw);
+$('btnCsv').onclick = downloadCsv;
+$('btnFlash').onclick = guard(flash);
+if (!navigator.bluetooth) log('This browser has no Web Bluetooth. Use Chrome on the Mac.', 'bad');
+pickBuiltin();
+</script>
+</body>
+</html>
